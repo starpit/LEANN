@@ -260,6 +260,7 @@ pub fn build_backend(
     config: &BackendConfig,
     embeddings: &Array2<f32>,
     index_file: &Path,
+    progress: Option<&dyn crate::hnsw::IndexProgress>,
 ) -> Result<()> {
     match config {
         BackendConfig::Hnsw {
@@ -275,7 +276,8 @@ pub fn build_backend(
                 "Building HNSW graph (M={}, efConstruction={})",
                 hnsw_config.m, hnsw_config.ef_construction
             );
-            let mut graph = build_hnsw_with_threads(embeddings, &hnsw_config, *num_threads)?;
+            let mut graph =
+                build_hnsw_with_threads(embeddings, &hnsw_config, *num_threads, progress)?;
 
             // Store vectors if not using recompute
             if !is_recompute {

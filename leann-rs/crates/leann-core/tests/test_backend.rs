@@ -137,7 +137,7 @@ fn test_builder_with_backend_preserves_defaults() {
 fn test_build_and_read_via_backend_dispatch() {
     let provider = FakeEmbeddingProvider::new(32);
     let texts: Vec<String> = (0..30).map(|i| format!("Document {}", i)).collect();
-    let embeddings = provider.compute_embeddings(&texts).unwrap();
+    let embeddings = provider.compute_embeddings(&texts, None).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let index_file = dir.path().join("test.index");
@@ -149,7 +149,7 @@ fn test_build_and_read_via_backend_dispatch() {
     config.set_recompute(false);
 
     // Build via dispatch
-    backend::build_backend(&config, &embeddings, &index_file).unwrap();
+    backend::build_backend(&config, &embeddings, &index_file, None).unwrap();
     assert!(index_file.exists());
     assert!(std::fs::metadata(&index_file).unwrap().len() > 0);
 
@@ -164,7 +164,7 @@ fn test_build_and_read_via_backend_dispatch() {
 fn test_build_compact_recompute_via_backend() {
     let provider = FakeEmbeddingProvider::new(16);
     let texts: Vec<String> = (0..20).map(|i| format!("Doc {}", i)).collect();
-    let embeddings = provider.compute_embeddings(&texts).unwrap();
+    let embeddings = provider.compute_embeddings(&texts, None).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let index_file = dir.path().join("compact.index");
@@ -175,7 +175,7 @@ fn test_build_compact_recompute_via_backend() {
     config.set_compact(true);
     config.set_recompute(true);
 
-    backend::build_backend(&config, &embeddings, &index_file).unwrap();
+    backend::build_backend(&config, &embeddings, &index_file, None).unwrap();
 
     let index = backend::read_backend_index("hnsw", &index_file).unwrap();
     assert_eq!(index.ntotal(), 20);
@@ -206,7 +206,7 @@ fn test_search_backend_stored_vectors() {
     let texts: Vec<String> = (0..50)
         .map(|i| format!("Document {} about topic {}", i, i % 5))
         .collect();
-    let embeddings = provider.compute_embeddings(&texts).unwrap();
+    let embeddings = provider.compute_embeddings(&texts, None).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let index_file = dir.path().join("search_test.index");
@@ -217,12 +217,12 @@ fn test_search_backend_stored_vectors() {
     config.set_compact(false);
     config.set_recompute(false);
 
-    backend::build_backend(&config, &embeddings, &index_file).unwrap();
+    backend::build_backend(&config, &embeddings, &index_file, None).unwrap();
     let index = backend::read_backend_index("hnsw", &index_file).unwrap();
 
     // Compute a query vector
     let query_emb = provider
-        .compute_embeddings(&["Document 0 about topic 0".to_string()])
+        .compute_embeddings(&["Document 0 about topic 0".to_string()], None)
         .unwrap();
     let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -250,7 +250,7 @@ fn test_search_backend_stored_vectors() {
 fn test_search_backend_recompute() {
     let provider = FakeEmbeddingProvider::new(32);
     let texts: Vec<String> = (0..30).map(|i| format!("Document {}", i)).collect();
-    let embeddings = provider.compute_embeddings(&texts).unwrap();
+    let embeddings = provider.compute_embeddings(&texts, None).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let index_file = dir.path().join("recompute.index");
@@ -261,11 +261,11 @@ fn test_search_backend_recompute() {
     config.set_compact(true);
     config.set_recompute(true);
 
-    backend::build_backend(&config, &embeddings, &index_file).unwrap();
+    backend::build_backend(&config, &embeddings, &index_file, None).unwrap();
     let index = backend::read_backend_index("hnsw", &index_file).unwrap();
 
     let query_emb = provider
-        .compute_embeddings(&["Document 0".to_string()])
+        .compute_embeddings(&["Document 0".to_string()], None)
         .unwrap();
     let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -281,7 +281,7 @@ fn test_search_backend_recompute() {
                 .iter()
                 .map(|&id| format!("Document {}", id))
                 .collect();
-            if let Ok(embs) = provider.compute_embeddings(&node_texts) {
+            if let Ok(embs) = provider.compute_embeddings(&node_texts, None) {
                 for (i, &_nid) in node_ids.iter().enumerate() {
                     let emb = embs.row(i);
                     let emb_slice = emb.as_slice().unwrap();
@@ -301,7 +301,7 @@ fn test_search_backend_on_pruned_returns_empty() {
     // search_backend (non-recompute) on a pruned index returns empty results
     let provider = FakeEmbeddingProvider::new(16);
     let texts: Vec<String> = (0..10).map(|i| format!("Doc {}", i)).collect();
-    let embeddings = provider.compute_embeddings(&texts).unwrap();
+    let embeddings = provider.compute_embeddings(&texts, None).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let index_file = dir.path().join("pruned.index");
@@ -312,7 +312,7 @@ fn test_search_backend_on_pruned_returns_empty() {
     config.set_compact(true);
     config.set_recompute(true); // pruned
 
-    backend::build_backend(&config, &embeddings, &index_file).unwrap();
+    backend::build_backend(&config, &embeddings, &index_file, None).unwrap();
     let index = backend::read_backend_index("hnsw", &index_file).unwrap();
 
     let query = vec![0.1f32; 16];

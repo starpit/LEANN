@@ -17,7 +17,6 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 ndarray = { workspace = true }
-rand = { workspace = true }
 regex = { workspace = true }
 libc = "0.2"
 
@@ -88,6 +87,7 @@ tree-sitter-javascript = ["dep:tree-sitter", "dep:tree-sitter-javascript"]
 full = ["chat", "embedding-remote", "parallel", "bm25", "watch", "pdf", "tree-sitter", "multi-vector"]
 
 [dev-dependencies]
+rand = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util", "macros"] }
 criterion = { version = "0.8", features = ["html_reports"] }

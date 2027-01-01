@@ -230,7 +230,11 @@ enum OllamaBatchError {
 }
 
 impl EmbeddingProvider for OllamaEmbedding {
-    fn compute_embeddings(&self, chunks: &[String]) -> Result<Array2<f32>> {
+    fn compute_embeddings(
+        &self,
+        chunks: &[String],
+        _progress: Option<&dyn crate::hnsw::IndexProgress>,
+    ) -> Result<Array2<f32>> {
         // Enter async context - reuse existing runtime if available,
         // otherwise create one.
         match tokio::runtime::Handle::try_current() {

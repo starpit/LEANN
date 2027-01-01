@@ -1,9 +1,19 @@
 use anyhow::Result;
 use ndarray::Array2;
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 #[cfg(feature = "parallel")]
-use std::sync::atomic::{AtomicI32, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering as AtomicOrdering};
+
+/// Callback trait for reporting index-building progress across phases
+/// (embedding computation, graph construction, etc.).
+///
+/// Callers implement this to wire up their own progress UI (progress bar,
+/// logging, etc.) without coupling the core library to any UI framework.
+pub trait IndexProgress: Send + Sync {
+    /// A new phase has started. `total` is the number of steps (0 if indeterminate).
+    fn phase(&self, name: &str, total: usize);
+    /// Progress within the current phase.
+    fn progress(&self, completed: usize);
+}
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -17,8 +27,12 @@ use super::simd::{
 use crate::index::DistanceMetric;
 
 /// Build an HNSW graph from dense vectors (single-threaded).
-pub fn build_hnsw(data: &Array2<f32>, config: &HnswConfig) -> Result<HnswGraph> {
-    build_hnsw_serial(data, config)
+pub fn build_hnsw(
+    data: &Array2<f32>,
+    config: &HnswConfig,
+    progress: Option<&dyn IndexProgress>,
+) -> Result<HnswGraph> {
+    build_hnsw_serial(data, config, progress)
 }
 
 /// Build an HNSW graph with the specified number of threads.
@@ -30,21 +44,22 @@ pub fn build_hnsw_with_threads(
     data: &Array2<f32>,
     config: &HnswConfig,
     #[cfg_attr(not(feature = "parallel"), allow(unused_variables))] num_threads: usize,
+    progress: Option<&dyn IndexProgress>,
 ) -> Result<HnswGraph> {
     #[cfg(feature = "parallel")]
     {
         if num_threads <= 1 {
-            build_hnsw_serial(data, config)
+            build_hnsw_serial(data, config, progress)
         } else {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(num_threads)
                 .build()?;
-            build_hnsw_with_pool(data, config, &pool)
+            build_hnsw_with_pool(data, config, &pool, progress)
         }
     }
     #[cfg(not(feature = "parallel"))]
     {
-        build_hnsw_serial(data, config)
+        build_hnsw_serial(data, config, progress)
     }
 }
 
@@ -55,22 +70,28 @@ pub fn build_hnsw_with_pool(
     data: &Array2<f32>,
     config: &HnswConfig,
     pool: &rayon::ThreadPool,
+    progress: Option<&dyn IndexProgress>,
 ) -> Result<HnswGraph> {
-    build_hnsw_parallel(data, config, pool)
+    build_hnsw_parallel(data, config, pool, progress)
 }
 
 /// Serial HNSW build (original implementation).
-fn build_hnsw_serial(data: &Array2<f32>, config: &HnswConfig) -> Result<HnswGraph> {
+fn build_hnsw_serial(
+    data: &Array2<f32>,
+    config: &HnswConfig,
+    progress: Option<&dyn IndexProgress>,
+) -> Result<HnswGraph> {
     // Dispatch on metric to monomorphize — inlines SIMD distance into build loops.
     match config.distance_metric {
         DistanceMetric::L2 => {
-            build_hnsw_serial_inner(data, config, l2_distance, l2_distance_batch_4)
+            build_hnsw_serial_inner(data, config, l2_distance, l2_distance_batch_4, progress)
         }
         DistanceMetric::Mips | DistanceMetric::Cosine => build_hnsw_serial_inner(
             data,
             config,
             inner_product_distance,
             inner_product_distance_batch_4,
+            progress,
         ),
     }
 }
@@ -82,6 +103,7 @@ fn build_hnsw_serial_inner<D, B>(
     config: &HnswConfig,
     dist_fn: D,
     dist_batch_4: B,
+    progress: Option<&dyn IndexProgress>,
 ) -> Result<HnswGraph>
 where
     D: Fn(&[f32], &[f32]) -> f32,
@@ -111,19 +133,7 @@ where
     let ml = 1.0 / (m as f64).ln();
 
     // Assign levels — seed from config, or default deterministic seed
-    let mut rng = StdRng::seed_from_u64(config.seed.unwrap_or(42));
-    let mut levels = Vec::with_capacity(n);
-    let mut max_level: i32 = 0;
-
-    for _ in 0..n {
-        let r: f64 = rng.random::<f64>();
-        let level = (-r.ln() * ml).floor() as i32;
-        let level = level.max(0);
-        if level > max_level {
-            max_level = level;
-        }
-        levels.push(level + 1); // FAISS convention: levels[i] = max_level + 1
-    }
+    let (levels, max_level) = assign_levels(n, ml, config.seed.unwrap_or(42));
 
     // Build cumulative neighbor counts per level
     // Level 0 has 2*M neighbors, upper levels have M neighbors
@@ -174,11 +184,18 @@ where
     let mut link_scratch: Vec<(f32, u32)> = Vec::with_capacity(2 * m + 1);
     let mut link_shrink: Vec<(f32, u32)> = Vec::with_capacity(2 * m);
 
+    if let Some(p) = progress {
+        p.phase("building", n);
+    }
+
     for i in 0..n {
         let node_level = levels[i] - 1; // max level for this node
 
         if i == 0 {
             entry_point = 0;
+            if let Some(p) = progress {
+                p.progress(1);
+            }
             continue;
         }
 
@@ -363,6 +380,10 @@ where
         if node_level > levels[entry_point as usize] - 1 {
             entry_point = i as i32;
         }
+
+        if let Some(p) = progress {
+            p.progress(i + 1);
+        }
     }
 
     finalize_graph(
@@ -383,18 +404,25 @@ fn build_hnsw_parallel(
     data: &Array2<f32>,
     config: &HnswConfig,
     pool: &rayon::ThreadPool,
+    progress: Option<&dyn IndexProgress>,
 ) -> Result<HnswGraph> {
     // Dispatch on metric to monomorphize — inlines SIMD distance into build loops.
     match config.distance_metric {
-        DistanceMetric::L2 => {
-            build_hnsw_parallel_inner(data, config, pool, l2_distance, l2_distance_batch_4)
-        }
+        DistanceMetric::L2 => build_hnsw_parallel_inner(
+            data,
+            config,
+            pool,
+            l2_distance,
+            l2_distance_batch_4,
+            progress,
+        ),
         DistanceMetric::Mips | DistanceMetric::Cosine => build_hnsw_parallel_inner(
             data,
             config,
             pool,
             inner_product_distance,
             inner_product_distance_batch_4,
+            progress,
         ),
     }
 }
@@ -409,6 +437,7 @@ fn build_hnsw_parallel_inner<D, B>(
     pool: &rayon::ThreadPool,
     dist_fn: D,
     dist_batch_4: B,
+    progress: Option<&dyn IndexProgress>,
 ) -> Result<HnswGraph>
 where
     D: Fn(&[f32], &[f32]) -> f32 + Sync,
@@ -440,19 +469,7 @@ where
     let flat_addr = flat.as_ptr() as usize;
 
     // Assign levels — seed from config, or default deterministic seed
-    let mut rng = StdRng::seed_from_u64(config.seed.unwrap_or(42));
-    let mut levels = Vec::with_capacity(n);
-    let mut max_level: i32 = 0;
-
-    for _ in 0..n {
-        let r: f64 = rng.random::<f64>();
-        let level = (-r.ln() * ml).floor() as i32;
-        let level = level.max(0);
-        if level > max_level {
-            max_level = level;
-        }
-        levels.push(level + 1);
-    }
+    let (levels, max_level) = assign_levels(n, ml, config.seed.unwrap_or(42));
 
     let num_levels = (max_level + 1) as usize;
     let mut cum_nneighbor_per_level = Vec::with_capacity(num_levels);
@@ -488,6 +505,12 @@ where
 
     // Atomic entry point (updated via CAS when a higher-level node appears)
     let entry_point = AtomicI32::new(0);
+
+    if let Some(p) = progress {
+        p.phase("building", n);
+        p.progress(1); // node 0 is the entry point, no insertion needed
+    }
+    let progress_counter = AtomicUsize::new(1);
 
     pool.install(|| {
         let dist_ref = &dist_fn;
@@ -707,6 +730,14 @@ where
                         break;
                     }
                 }
+
+                // Report progress periodically to avoid contention
+                if let Some(p) = progress {
+                    let count = progress_counter.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+                    if count.is_multiple_of(64) || count == n {
+                        p.progress(count);
+                    }
+                }
             },
         );
     });
@@ -728,6 +759,28 @@ where
         offsets,
         neighbors_i32,
     )
+}
+
+/// Draw each vector's level from the seed: `floor(-ln(u) * ml)` for a uniform `u`.
+/// Returns the levels in FAISS's convention (one more than the level) and the highest level.
+fn assign_levels(n: usize, ml: f64, seed: u64) -> (Vec<i32>, i32) {
+    let mut state = seed;
+    let mut max_level = 0;
+    let levels = (0..n)
+        .map(|_| {
+            // SplitMix64, its top 53 bits scaled into (0, 1]: zero has no logarithm.
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            let u = ((z >> 11) + 1) as f64 / (1u64 << 53) as f64;
+            let level = (-u.ln() * ml).floor() as i32;
+            max_level = max_level.max(level);
+            level + 1
+        })
+        .collect();
+    (levels, max_level)
 }
 
 /// Shared graph finalization: build assign_probas and construct HnswGraph.
@@ -1025,6 +1078,25 @@ mod tests {
     use ndarray::Array2;
 
     #[test]
+    fn levels_follow_the_seed_and_thin_by_m() {
+        let (n, m) = (200_000, 16);
+        let ml = 1.0 / (m as f64).ln();
+        let (levels, max_level) = assign_levels(n, ml, 42);
+        assert_eq!(levels, assign_levels(n, ml, 42).0);
+        assert_ne!(levels, assign_levels(n, ml, 43).0);
+        assert_eq!(levels.iter().max(), Some(&(max_level + 1)));
+        // One vector in m reaches level 1, and one in m * m reaches level 2.
+        for (level, expected) in [(1, n / m), (2, n / (m * m))] {
+            let reached = levels.iter().filter(|&&l| l > level).count();
+            let slack = 5.0 * (expected as f64).sqrt();
+            assert!(
+                (reached as f64 - expected as f64).abs() < slack,
+                "level {level}: {reached}"
+            );
+        }
+    }
+
+    #[test]
     fn test_build_small_graph() {
         let data = Array2::from_shape_vec(
             (5, 4),
@@ -1045,7 +1117,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw(&data, &config).unwrap();
+        let graph = build_hnsw(&data, &config, None).unwrap();
         assert_eq!(graph.ntotal, 5);
         assert_eq!(graph.dimensions, 4);
         assert!(graph.entry_point >= 0);
@@ -1073,7 +1145,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw_with_threads(&data, &config, 2).unwrap();
+        let graph = build_hnsw_with_threads(&data, &config, 2, None).unwrap();
         assert_eq!(graph.ntotal, 5);
         assert_eq!(graph.dimensions, 4);
         assert!(graph.entry_point >= 0);
@@ -1090,6 +1162,8 @@ mod tests {
     #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_larger_graph() {
+        use rand::RngExt;
+
         // 100 random vectors in 16 dimensions
         let mut rng = rand::rng();
         let n = 100;
@@ -1107,7 +1181,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw_with_threads(&data, &config, 4).unwrap();
+        let graph = build_hnsw_with_threads(&data, &config, 4, None).unwrap();
         assert_eq!(graph.ntotal, n);
         assert_eq!(graph.dimensions, d);
         assert!(graph.entry_point >= 0);

@@ -44,7 +44,7 @@ fn test_build_and_search_100_docs() {
     // Search for a query similar to document 0 ("topic_0")
     let provider = FakeEmbeddingProvider::new(64);
     let query_emb = provider
-        .compute_embeddings(&["This is document 0 about topic_0".to_string()])
+        .compute_embeddings(&["This is document 0 about topic_0".to_string()], None)
         .unwrap();
     let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -97,7 +97,7 @@ fn test_build_and_search_1000_docs() {
 
     let provider = FakeEmbeddingProvider::new(64);
     let query_emb = provider
-        .compute_embeddings(&["document about topic_0".to_string()])
+        .compute_embeddings(&["document about topic_0".to_string()], None)
         .unwrap();
     let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -224,7 +224,7 @@ fn test_build_with_distance_metrics() {
         };
 
         let query_emb = provider
-            .compute_embeddings(&["Document 0 about things".to_string()])
+            .compute_embeddings(&["Document 0 about things".to_string()], None)
             .unwrap();
         let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -257,7 +257,7 @@ fn test_search_top_k_bounds() {
 
     let provider = FakeEmbeddingProvider::new(64);
     let query_emb = provider
-        .compute_embeddings(&["test query".to_string()])
+        .compute_embeddings(&["test query".to_string()], None)
         .unwrap();
     let query: Vec<f32> = query_emb.row(0).to_vec();
 
@@ -325,7 +325,10 @@ fn test_build_from_precomputed_embeddings() {
 fn test_hnsw_index_compact_roundtrip() {
     let provider = FakeEmbeddingProvider::new(16);
     let data = provider
-        .compute_embeddings(&(0..20).map(|i| format!("doc {}", i)).collect::<Vec<_>>())
+        .compute_embeddings(
+            &(0..20).map(|i| format!("doc {}", i)).collect::<Vec<_>>(),
+            None,
+        )
         .unwrap();
 
     let config = HnswConfig {
@@ -337,7 +340,7 @@ fn test_hnsw_index_compact_roundtrip() {
         ..Default::default()
     };
 
-    let graph = build_hnsw(&data, &config).unwrap();
+    let graph = build_hnsw(&data, &config, None).unwrap();
     let compact = leann_core::hnsw::csr::convert_to_csr(&graph).unwrap();
 
     // Write
@@ -357,7 +360,10 @@ fn test_hnsw_index_compact_roundtrip() {
 fn test_hnsw_index_standard_roundtrip() {
     let provider = FakeEmbeddingProvider::new(16);
     let data = provider
-        .compute_embeddings(&(0..15).map(|i| format!("doc {}", i)).collect::<Vec<_>>())
+        .compute_embeddings(
+            &(0..15).map(|i| format!("doc {}", i)).collect::<Vec<_>>(),
+            None,
+        )
         .unwrap();
 
     let config = HnswConfig {
@@ -369,7 +375,7 @@ fn test_hnsw_index_standard_roundtrip() {
         ..Default::default()
     };
 
-    let graph = build_hnsw(&data, &config).unwrap();
+    let graph = build_hnsw(&data, &config, None).unwrap();
 
     let mut buf = Vec::new();
     write_hnsw_standard(&mut buf, &graph).unwrap();

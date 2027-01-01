@@ -136,7 +136,7 @@ impl MultiVectorBuilder {
 
         // Build HNSW index.
         let index_file = with_ext(index_path, "index");
-        backend::build_backend(&self.backend_config, &flat, &index_file)?;
+        backend::build_backend(&self.backend_config, &flat, &index_file, None)?;
 
         // Write labels sidecar.
         let labels_file = with_ext(index_path, "labels.json");

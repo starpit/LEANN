@@ -59,7 +59,11 @@ impl OpenAiEmbedding {
 }
 
 impl EmbeddingProvider for OpenAiEmbedding {
-    fn compute_embeddings(&self, chunks: &[String]) -> Result<Array2<f32>> {
+    fn compute_embeddings(
+        &self,
+        chunks: &[String],
+        progress: Option<&dyn crate::hnsw::IndexProgress>,
+    ) -> Result<Array2<f32>> {
         if chunks.is_empty() {
             return Ok(Array2::zeros((0, self.dimensions)));
         }
@@ -107,6 +111,10 @@ impl EmbeddingProvider for OpenAiEmbedding {
 
             for item in resp.data {
                 all_embeddings.push(item.embedding);
+            }
+
+            if let Some(p) = progress {
+                p.progress(all_embeddings.len());
             }
         }
 
