@@ -2,6 +2,7 @@ use anyhow::Result;
 use ndarray::Array2;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use tracing::info;
 
 use crate::backend::{self, BackendConfig};
@@ -73,6 +74,8 @@ pub struct LeannBuilder {
     embedding_options: HashMap<String, serde_json::Value>,
     /// Whether the distance metric was auto-detected (not explicitly set by the user).
     distance_metric_auto: bool,
+    /// Optional progress callback for HNSW build.
+    progress: Option<Arc<dyn crate::hnsw::IndexProgress>>,
 }
 
 impl LeannBuilder {
@@ -98,6 +101,7 @@ impl LeannBuilder {
             chunks: Vec::new(),
             embedding_options: HashMap::new(),
             distance_metric_auto,
+            progress: None,
         }
     }
 
@@ -144,6 +148,12 @@ impl LeannBuilder {
         self
     }
 
+    /// Set a progress callback for HNSW index construction.
+    pub fn with_progress(mut self, progress: Arc<dyn crate::hnsw::IndexProgress>) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
     /// Set embedding options.
     pub fn with_embedding_options(mut self, options: HashMap<String, serde_json::Value>) -> Self {
         self.embedding_options = options;
@@ -183,7 +193,7 @@ impl LeannBuilder {
 
         // Detect dimensions if not set
         if self.dimensions.is_none() {
-            let dummy = provider.compute_embeddings(&["dummy".to_string()])?;
+            let dummy = provider.compute_embeddings(&["dummy".to_string()], None)?;
             self.dimensions = Some(dummy.ncols());
         }
         let dimensions = self.dimensions.unwrap();
@@ -216,7 +226,10 @@ impl LeannBuilder {
             });
 
             info!("Computing embeddings for {} chunks", texts.len());
-            let emb = provider.compute_embeddings(&texts);
+            if let Some(p) = &self.progress {
+                p.phase("embedding", texts.len());
+            }
+            let emb = provider.compute_embeddings(&texts, self.progress.as_deref());
 
             let wr = writer.join().expect("passage writer thread panicked");
             (wr, emb)
@@ -231,7 +244,12 @@ impl LeannBuilder {
         }
 
         // Build and write index
-        backend::build_backend(&self.backend_config, &embeddings, &paths.index_file_path())?;
+        backend::build_backend(
+            &self.backend_config,
+            &embeddings,
+            &paths.index_file_path(),
+            self.progress.as_deref(),
+        )?;
 
         // Write metadata
         let meta = IndexMeta {
@@ -327,7 +345,12 @@ impl LeannBuilder {
             normalize_l2_inplace(&mut emb);
         }
 
-        backend::build_backend(&self.backend_config, &emb, &paths.index_file_path())?;
+        backend::build_backend(
+            &self.backend_config,
+            &emb,
+            &paths.index_file_path(),
+            self.progress.as_deref(),
+        )?;
 
         let meta = IndexMeta {
             version: "1.0".to_string(),

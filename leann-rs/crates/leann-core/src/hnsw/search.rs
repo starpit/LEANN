@@ -766,7 +766,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw(&data, &config).unwrap();
+        let graph = build_hnsw(&data, &config, None).unwrap();
         let flat_vectors: Vec<f32> = data.iter().copied().collect();
 
         let query = vec![1.0, 0.0, 0.0];
@@ -801,7 +801,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw(&data, &config).unwrap();
+        let graph = build_hnsw(&data, &config, None).unwrap();
         let flat_vectors: Vec<f32> = data.iter().copied().collect();
         let d = 3;
 

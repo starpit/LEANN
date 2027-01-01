@@ -15,7 +15,11 @@ use std::collections::HashMap;
 /// Trait for embedding computation backends.
 pub trait EmbeddingProvider: Send + Sync {
     /// Compute embeddings for a batch of text chunks.
-    fn compute_embeddings(&self, chunks: &[String]) -> Result<Array2<f32>>;
+    fn compute_embeddings(
+        &self,
+        chunks: &[String],
+        progress: Option<&dyn crate::hnsw::IndexProgress>,
+    ) -> Result<Array2<f32>>;
 
     /// Get the dimensionality of the embeddings.
     fn dimensions(&self) -> usize;

@@ -122,7 +122,7 @@ impl LeannSearcher {
     /// rather than waiting until the first search call.
     pub fn warmup(&self) -> Result<()> {
         if let Some(ref provider) = self.provider {
-            match provider.compute_embeddings(&["__LEANN_WARMUP__".to_string()]) {
+            match provider.compute_embeddings(&["__LEANN_WARMUP__".to_string()], None) {
                 Ok(_) => {}
                 Err(e) => {
                     warn!("Warmup embedding request failed (provider may not be running): {e}");
@@ -208,7 +208,7 @@ impl LeannSearcher {
         })?;
 
         // Compute query embedding
-        let query_embedding = provider.compute_embeddings(&[query.to_string()])?;
+        let query_embedding = provider.compute_embeddings(&[query.to_string()], None)?;
         let query_vec: Vec<f32> = query_embedding.row(0).to_vec();
 
         // Normalize for cosine
@@ -276,7 +276,7 @@ impl LeannSearcher {
                         return;
                     }
 
-                    if let Ok(embeddings) = provider.compute_embeddings(&texts) {
+                    if let Ok(embeddings) = provider.compute_embeddings(&texts, None) {
                         for (i, &original_idx) in found_indices.iter().enumerate() {
                             let emb = embeddings.row(i);
                             let emb_slice = emb.as_slice().unwrap();

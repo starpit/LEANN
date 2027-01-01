@@ -132,7 +132,7 @@ mod tests {
             seed: None,
         };
 
-        let graph = build_hnsw(&data, &config).unwrap();
+        let graph = build_hnsw(&data, &config, None).unwrap();
         assert!(!graph.is_compact());
 
         let csr_graph = convert_to_csr(&graph).unwrap();

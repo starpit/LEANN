@@ -65,7 +65,7 @@ fn bench_hnsw_build(c: &mut Criterion) {
         let data = gen_vectors(&mut rng, n, 384);
 
         group.bench_with_input(BenchmarkId::new("vectors", n), &n, |bench, _| {
-            bench.iter(|| build_hnsw(&data, &config).unwrap());
+            bench.iter(|| build_hnsw(&data, &config, None).unwrap());
         });
     }
 
@@ -95,7 +95,7 @@ fn bench_hnsw_search(c: &mut Criterion) {
         seed: None,
     };
 
-    let graph = build_hnsw(&data, &config).unwrap();
+    let graph = build_hnsw(&data, &config, None).unwrap();
     let flat_vectors: Vec<f32> = data.iter().copied().collect();
     let query = gen_query(&mut rng, d);
 
@@ -140,7 +140,7 @@ fn bench_hnsw_search_recompute(c: &mut Criterion) {
         seed: None,
     };
 
-    let graph = build_hnsw(&data, &config).unwrap();
+    let graph = build_hnsw(&data, &config, None).unwrap();
     let flat_vectors: Vec<f32> = data.iter().copied().collect();
     let query = gen_query(&mut rng, d);
 
@@ -218,7 +218,7 @@ fn bench_full_pipeline(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("vectors", n), &n, |bench, _| {
             bench.iter(|| {
                 // Build
-                let graph = build_hnsw(&data, &config).unwrap();
+                let graph = build_hnsw(&data, &config, None).unwrap();
 
                 // Write to buffer
                 let mut buf = Vec::new();

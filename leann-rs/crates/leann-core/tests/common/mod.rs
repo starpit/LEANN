@@ -35,7 +35,11 @@ impl FakeEmbeddingProvider {
 }
 
 impl EmbeddingProvider for FakeEmbeddingProvider {
-    fn compute_embeddings(&self, chunks: &[String]) -> Result<Array2<f32>> {
+    fn compute_embeddings(
+        &self,
+        chunks: &[String],
+        _progress: Option<&dyn leann_core::hnsw::IndexProgress>,
+    ) -> Result<Array2<f32>> {
         let mut data = Vec::with_capacity(chunks.len() * self.dims);
         for chunk in chunks {
             data.extend(self.text_to_vector(chunk));

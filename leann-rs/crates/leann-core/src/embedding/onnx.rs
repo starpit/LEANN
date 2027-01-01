@@ -66,7 +66,11 @@ impl OnnxEmbedding {
 }
 
 impl EmbeddingProvider for OnnxEmbedding {
-    fn compute_embeddings(&self, chunks: &[String]) -> Result<Array2<f32>> {
+    fn compute_embeddings(
+        &self,
+        chunks: &[String],
+        _progress: Option<&dyn crate::hnsw::IndexProgress>,
+    ) -> Result<Array2<f32>> {
         if chunks.is_empty() {
             return Ok(Array2::zeros((0, self.dimensions)));
         }

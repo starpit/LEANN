@@ -242,7 +242,7 @@ fn main() {
         };
         let times = bench_fn(
             || {
-                let _ = build_hnsw_with_pool(&data, &config, &pool).unwrap();
+                let _ = build_hnsw_with_pool(&data, &config, &pool, None).unwrap();
             },
             1,
             repeats,
@@ -259,7 +259,7 @@ fn main() {
 
         let mut rng = StdRng::seed_from_u64(42);
         let data = gen_vectors(&mut rng, n, d);
-        let graph = build_hnsw(&data, &config).unwrap();
+        let graph = build_hnsw(&data, &config, None).unwrap();
         let flat_vectors: Vec<f32> = data.iter().copied().collect();
         let query = gen_query(&mut rng, d);
 
@@ -306,7 +306,7 @@ fn main() {
             is_recompute: true,
             ..config.clone()
         };
-        let graph = build_hnsw(&data, &recompute_config).unwrap();
+        let graph = build_hnsw(&data, &recompute_config, None).unwrap();
         let flat_vectors: Vec<f32> = data.iter().copied().collect();
         let query = gen_query(&mut rng, d);
 
@@ -377,7 +377,7 @@ fn main() {
             let repeats = if n >= 10_000 { 5 } else { 10 };
             let times = bench_fn(
                 || {
-                    let graph = build_hnsw_with_pool(&data, &config, &pool).unwrap();
+                    let graph = build_hnsw_with_pool(&data, &config, &pool, None).unwrap();
                     let mut buf = Vec::new();
                     write_hnsw_standard(&mut buf, &graph).unwrap();
                     let mut cursor = std::io::Cursor::new(&buf);
@@ -398,7 +398,7 @@ fn main() {
             );
 
             // Also measure index size
-            let graph = build_hnsw_with_pool(&data, &config, &pool).unwrap();
+            let graph = build_hnsw_with_pool(&data, &config, &pool, None).unwrap();
             let mut buf = Vec::new();
             write_hnsw_standard(&mut buf, &graph).unwrap();
             results.insert(
@@ -748,7 +748,7 @@ fn main() {
             eprintln!("  index_io_write/{n}...");
             let mut rng = StdRng::seed_from_u64(42);
             let data = gen_vectors(&mut rng, n, 384);
-            let graph = build_hnsw_with_pool(&data, &config, &pool).unwrap();
+            let graph = build_hnsw_with_pool(&data, &config, &pool, None).unwrap();
 
             let times = bench_fn(
                 || {
@@ -773,7 +773,7 @@ fn main() {
             eprintln!("  index_io_read/{n}...");
             let mut rng = StdRng::seed_from_u64(42);
             let data = gen_vectors(&mut rng, n, 384);
-            let graph = build_hnsw_with_pool(&data, &config, &pool).unwrap();
+            let graph = build_hnsw_with_pool(&data, &config, &pool, None).unwrap();
 
             let mut buf = Vec::new();
             write_hnsw_standard(&mut buf, &graph).unwrap();
