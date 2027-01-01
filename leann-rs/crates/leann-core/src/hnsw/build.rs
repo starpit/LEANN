@@ -1,7 +1,5 @@
 use anyhow::Result;
 use ndarray::Array2;
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 #[cfg(feature = "parallel")]
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering as AtomicOrdering};
 
@@ -135,19 +133,7 @@ where
     let ml = 1.0 / (m as f64).ln();
 
     // Assign levels — seed from config, or default deterministic seed
-    let mut rng = StdRng::seed_from_u64(config.seed.unwrap_or(42));
-    let mut levels = Vec::with_capacity(n);
-    let mut max_level: i32 = 0;
-
-    for _ in 0..n {
-        let r: f64 = rng.random::<f64>();
-        let level = (-r.ln() * ml).floor() as i32;
-        let level = level.max(0);
-        if level > max_level {
-            max_level = level;
-        }
-        levels.push(level + 1); // FAISS convention: levels[i] = max_level + 1
-    }
+    let (levels, max_level) = assign_levels(n, ml, config.seed.unwrap_or(42));
 
     // Build cumulative neighbor counts per level
     // Level 0 has 2*M neighbors, upper levels have M neighbors
@@ -483,19 +469,7 @@ where
     let flat_addr = flat.as_ptr() as usize;
 
     // Assign levels — seed from config, or default deterministic seed
-    let mut rng = StdRng::seed_from_u64(config.seed.unwrap_or(42));
-    let mut levels = Vec::with_capacity(n);
-    let mut max_level: i32 = 0;
-
-    for _ in 0..n {
-        let r: f64 = rng.random::<f64>();
-        let level = (-r.ln() * ml).floor() as i32;
-        let level = level.max(0);
-        if level > max_level {
-            max_level = level;
-        }
-        levels.push(level + 1);
-    }
+    let (levels, max_level) = assign_levels(n, ml, config.seed.unwrap_or(42));
 
     let num_levels = (max_level + 1) as usize;
     let mut cum_nneighbor_per_level = Vec::with_capacity(num_levels);
@@ -785,6 +759,28 @@ where
         offsets,
         neighbors_i32,
     )
+}
+
+/// Draw each vector's level from the seed: `floor(-ln(u) * ml)` for a uniform `u`.
+/// Returns the levels in FAISS's convention (one more than the level) and the highest level.
+fn assign_levels(n: usize, ml: f64, seed: u64) -> (Vec<i32>, i32) {
+    let mut state = seed;
+    let mut max_level = 0;
+    let levels = (0..n)
+        .map(|_| {
+            // SplitMix64, its top 53 bits scaled into (0, 1]: zero has no logarithm.
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            let u = ((z >> 11) + 1) as f64 / (1u64 << 53) as f64;
+            let level = (-u.ln() * ml).floor() as i32;
+            max_level = max_level.max(level);
+            level + 1
+        })
+        .collect();
+    (levels, max_level)
 }
 
 /// Shared graph finalization: build assign_probas and construct HnswGraph.
@@ -1082,6 +1078,25 @@ mod tests {
     use ndarray::Array2;
 
     #[test]
+    fn levels_follow_the_seed_and_thin_by_m() {
+        let (n, m) = (200_000, 16);
+        let ml = 1.0 / (m as f64).ln();
+        let (levels, max_level) = assign_levels(n, ml, 42);
+        assert_eq!(levels, assign_levels(n, ml, 42).0);
+        assert_ne!(levels, assign_levels(n, ml, 43).0);
+        assert_eq!(levels.iter().max(), Some(&(max_level + 1)));
+        // One vector in m reaches level 1, and one in m * m reaches level 2.
+        for (level, expected) in [(1, n / m), (2, n / (m * m))] {
+            let reached = levels.iter().filter(|&&l| l > level).count();
+            let slack = 5.0 * (expected as f64).sqrt();
+            assert!(
+                (reached as f64 - expected as f64).abs() < slack,
+                "level {level}: {reached}"
+            );
+        }
+    }
+
+    #[test]
     fn test_build_small_graph() {
         let data = Array2::from_shape_vec(
             (5, 4),
@@ -1147,6 +1162,8 @@ mod tests {
     #[cfg(feature = "parallel")]
     #[test]
     fn test_parallel_larger_graph() {
+        use rand::RngExt;
+
         // 100 random vectors in 16 dimensions
         let mut rng = rand::rng();
         let n = 100;
